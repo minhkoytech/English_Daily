@@ -2,7 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const C = require('../core.js');
-const { TOPICS, WORDS } = require('../data/words.js');
+const { TOPICS, WORDS } = require('../data/words3.js');
+require('../data/words2.js');
 const { GRAMMAR, READING, INTERVIEW, PROVERBS } = require('../data/lessons.js');
 
 const T = '2026-12-22';
@@ -81,8 +82,9 @@ test('due list: only today and earlier, most overdue first', () => {
 test('new words: own words first, topics mixed, nothing already studied', () => {
   const topics = TOPICS.map((t) => t.id);
   const own = { id: 'own:x', w: 'x', topic: 'own' };
-  const got = C.pickNew([...WORDS, own], { agenda: C.newCard(T) }, topics, 9);
+  const got = C.pickNew([...WORDS, own], { agenda: C.newCard(T) }, topics, topics.length + 1);
   assert.equal(got[0].id, 'own:x');
+  assert.ok(WORDS.length >= 1000, `only ${WORDS.length} words`);
   assert.ok(!got.some((w) => w.id === 'agenda'));
   assert.equal(new Set(got.slice(1).map((w) => w.topic)).size, topics.length);
   assert.equal(C.pickNew(WORDS, {}, ['data'], 1000).length, WORDS.filter((w) => w.topic === 'data').length);
@@ -140,4 +142,18 @@ test('sentences: stable for one seed, no repeats, filled up when few words are k
   assert.deepEqual(a, C.pickSentences(WORDS, cards, topics, 5, T + 'listen'));
   assert.equal(new Set(a).size, 5);
   assert.deepEqual(new Set(a.slice(0, 2).map((w) => w.id)), new Set(['agenda', 'query']));
+});
+
+test('a synonym is recognised, other words and the answer itself are not', () => {
+  const by = (w) => WORDS.find((x) => x.w === w);
+  assert.ok(C.isSynonym('Put off', by('procrastinate'), WORDS));
+  assert.ok(!C.isSynonym('procrastinate', by('procrastinate'), WORDS));
+  assert.ok(!C.isSynonym('invoice', by('procrastinate'), WORDS));
+  assert.ok(!C.isSynonym('', by('procrastinate'), WORDS));
+});
+
+test('end-of-day test: only words first learned today, not known ones, until passed', () => {
+  const old = { ...C.newCard(C.addDays(T, -1)) };
+  const cards = { a: C.newCard(T), b: { ...C.newCard(T), p: 1 }, c: C.knownCard(T), d: old };
+  assert.deepEqual(C.untested(cards, T), ['a']);
 });

@@ -4,7 +4,20 @@
 // The word itself is the key that saved progress hangs on: fix a meaning freely,
 // but renaming a word makes the app treat it as a new one.
 (function (root) {
-  const TOPICS = [
+  const TOPICS = [];
+  const WORDS = [];
+
+  function addTopics(list) {
+    for (const { words, ...topic } of list) {
+      TOPICS.push(topic);
+      for (const line of words.trim().split('\n')) {
+        const [w, pos, ipa, vi, ex, exVi] = line.split('|');
+        WORDS.push({ id: w, w, pos, ipa, vi, ex, exVi, topic: topic.id });
+      }
+    }
+  }
+
+  addTopics([
     {
       id: 'toeic',
       name: 'Công sở và TOEIC',
@@ -327,20 +340,68 @@ confident|adj|/ˈkɑːnfɪdənt/|tự tin|Practice will make you more *confident
 recommend|v|/ˌrekəˈmend/|giới thiệu, khuyên (+ V-ing)|Can you *recommend* a good place to eat?|Bạn có thể giới thiệu một chỗ ăn ngon không?
 apologize|v|/əˈpɑːlədʒaɪz/|xin lỗi (+ for)|He called to *apologize* for being late.|Anh ấy gọi để xin lỗi vì đến muộn.
 appreciate|v|/əˈpriːʃieɪt/|trân trọng, cảm kích|I really *appreciate* your quick reply.|Tôi rất cảm kích vì bạn trả lời nhanh.
+achieve|v|/əˈtʃiːv/|đạt được|You can *achieve* a lot in one year.|Bạn có thể đạt được nhiều điều trong một năm.
+admit|v|/ədˈmɪt/|thừa nhận|He *admitted* that he was wrong.|Anh ấy thừa nhận mình đã sai.
+advantage|n|/ədˈvæntɪdʒ/|lợi thế, ưu điểm|Speaking two languages is a big *advantage*.|Nói được hai thứ tiếng là một lợi thế lớn.
+advice|n|/ədˈvaɪs/|lời khuyên|Can I ask you for some *advice*?|Tôi xin bạn vài lời khuyên được không?
+ancient|adj|/ˈeɪnʃənt/|cổ xưa|We visited an *ancient* temple.|Chúng tôi thăm một ngôi đền cổ.
+annoying|adj|/əˈnɔɪɪŋ/|gây khó chịu|The noise from the street is *annoying*.|Tiếng ồn ngoài đường thật khó chịu.
+arrange|v|/əˈreɪndʒ/|sắp xếp|I will *arrange* a meeting for next week.|Tôi sẽ sắp xếp một cuộc họp vào tuần tới.
+attempt|n|/əˈtempt/|sự cố gắng, lần thử|She passed the test on her second *attempt*.|Cô ấy đậu bài thi ở lần thử thứ hai.
+attract|v|/əˈtrækt/|thu hút|The beach *attracts* many tourists.|Bãi biển thu hút nhiều du khách.
+average|adj|/ˈævərɪdʒ/|trung bình|The *average* age of the team is thirty.|Tuổi trung bình của nhóm là ba mươi.
+blame|v|/bleɪm/|đổ lỗi (+ for)|Do not *blame* yourself for the accident.|Đừng tự trách mình về vụ tai nạn.
+brief|adj|/briːf/|ngắn gọn|Please keep your answer *brief*.|Hãy trả lời ngắn gọn.
+capable|adj|/ˈkeɪpəbl/|có khả năng (+ of)|She is *capable* of leading the team.|Cô ấy có khả năng dẫn dắt nhóm.
+complain|v|/kəmˈpleɪn/|phàn nàn (+ about)|He always *complains* about the weather.|Anh ấy luôn phàn nàn về thời tiết.
+connect|v|/kəˈnekt/|kết nối|The bridge *connects* the two villages.|Cây cầu nối hai ngôi làng.
+consider|v|/kənˈsɪdər/|cân nhắc (+ V-ing)|Have you *considered* changing jobs?|Bạn đã cân nhắc đổi việc chưa?
+contain|v|/kənˈteɪn/|chứa|This drink *contains* a lot of sugar.|Đồ uống này chứa nhiều đường.
+damage|n|/ˈdæmɪdʒ/|thiệt hại, hư hỏng|The fire caused serious *damage*.|Vụ cháy gây thiệt hại nghiêm trọng.
+destroy|v|/dɪˈstrɔɪ/|phá hủy|The storm *destroyed* hundreds of homes.|Cơn bão phá hủy hàng trăm ngôi nhà.
+develop|v|/dɪˈveləp/|phát triển|They want to *develop* a new product.|Họ muốn phát triển một sản phẩm mới.
+direction|n|/dəˈrekʃn/|hướng; chỉ dẫn|We are going in the wrong *direction*.|Chúng ta đang đi sai hướng.
+disappear|v|/ˌdɪsəˈpɪr/|biến mất|My keys have *disappeared* again.|Chìa khóa của tôi lại biến mất rồi.
+disease|n|/dɪˈziːz/|bệnh|The *disease* spreads through dirty water.|Căn bệnh lây qua nước bẩn.
+divide|v|/dɪˈvaɪd/|chia|*Divide* the cake into eight pieces.|Chia cái bánh thành tám phần.
+effect|n|/ɪˈfekt/|tác dụng, hiệu ứng|The medicine had no *effect* on me.|Thuốc không có tác dụng với tôi.
+enormous|adj|/ɪˈnɔːrməs/|khổng lồ|They live in an *enormous* house.|Họ sống trong một ngôi nhà khổng lồ.
+escape|v|/ɪˈskeɪp/|trốn thoát|The bird *escaped* from its cage.|Con chim thoát khỏi lồng.
+exist|v|/ɪɡˈzɪst/|tồn tại|Do you believe that ghosts *exist*?|Bạn có tin là ma tồn tại không?
+expect|v|/ɪkˈspekt/|mong đợi, dự kiến|I did not *expect* to see you here.|Tôi không nghĩ sẽ gặp bạn ở đây.
+extremely|adv|/ɪkˈstriːmli/|cực kỳ|The exam was *extremely* difficult.|Bài thi cực kỳ khó.
+forgive|v|/fərˈɡɪv/|tha thứ|Please *forgive* me for being late.|Xin hãy tha thứ vì tôi đến muộn.
+ignore|v|/ɪɡˈnɔːr/|phớt lờ|Do not *ignore* the warning signs.|Đừng phớt lờ các dấu hiệu cảnh báo.
+imagine|v|/ɪˈmædʒɪn/|tưởng tượng|*Imagine* a world without the internet.|Hãy tưởng tượng một thế giới không có internet.
+improve|v|/ɪmˈpruːv/|cải thiện|I want to *improve* my pronunciation.|Tôi muốn cải thiện phát âm.
+include|v|/ɪnˈkluːd/|bao gồm|The price *includes* breakfast.|Giá đã bao gồm bữa sáng.
+intend|v|/ɪnˈtend/|có ý định (+ to V)|I *intend* to finish this today.|Tôi định làm xong việc này hôm nay.
+introduce|v|/ˌɪntrəˈduːs/|giới thiệu|Let me *introduce* my wife.|Để tôi giới thiệu vợ tôi.
+invent|v|/ɪnˈvent/|phát minh|Who *invented* the telephone?|Ai đã phát minh ra điện thoại?
+manage|v|/ˈmænɪdʒ/|quản lý; xoay xở được (+ to V)|She *manages* a team of ten people.|Cô ấy quản lý một nhóm mười người.
+mention|v|/ˈmenʃn/|nhắc đến|He did not *mention* the problem.|Anh ấy không nhắc đến vấn đề đó.
+necessary|adj|/ˈnesəseri/|cần thiết|It is not *necessary* to book a table.|Không cần thiết phải đặt bàn.
+notice|v|/ˈnoʊtɪs/|để ý thấy|Did you *notice* anything strange?|Bạn có để ý thấy gì lạ không?
+offer|v|/ˈɔːfər/|đề nghị, mời|They *offered* me a job in Hanoi.|Họ mời tôi một công việc ở Hà Nội.
+perform|v|/pərˈfɔːrm/|biểu diễn; thực hiện|The band will *perform* tonight.|Ban nhạc sẽ biểu diễn tối nay.
+prefer|v|/prɪˈfɜːr/|thích hơn|I *prefer* reading to watching TV.|Tôi thích đọc sách hơn xem TV.
+prepare|v|/prɪˈper/|chuẩn bị|We need to *prepare* for the meeting.|Chúng ta cần chuẩn bị cho cuộc họp.
+pretend|v|/prɪˈtend/|giả vờ|He *pretended* to be asleep.|Anh ấy giả vờ ngủ.
+protect|v|/prəˈtekt/|bảo vệ|This cream *protects* your skin from the sun.|Kem này bảo vệ da khỏi nắng.
+provide|v|/prəˈvaɪd/|cung cấp|The hotel *provides* free towels.|Khách sạn cung cấp khăn miễn phí.
+realize|v|/ˈriːəlaɪz/|nhận ra|I did not *realize* it was so late.|Tôi không nhận ra đã muộn thế.
+recognize|v|/ˈrekəɡnaɪz/|nhận ra (ai, cái gì đã biết)|I hardly *recognized* you with short hair.|Bạn để tóc ngắn làm tôi suýt không nhận ra.
+refuse|v|/rɪˈfjuːz/|từ chối (+ to V)|The driver *refused* to wait for us.|Tài xế từ chối đợi chúng tôi.
+regret|v|/rɪˈɡret/|hối tiếc (+ V-ing)|I *regret* saying that to her.|Tôi hối tiếc vì đã nói điều đó với cô ấy.
+rescue|v|/ˈreskjuː/|giải cứu|Firefighters *rescued* a cat from the roof.|Lính cứu hỏa cứu một con mèo khỏi mái nhà.
+solve|v|/sɑːlv/|giải (bài toán, vấn đề)|Can you *solve* this puzzle?|Bạn giải được câu đố này không?
+suffer|v|/ˈsʌfər/|chịu đựng, mắc (bệnh) (+ from)|She *suffers* from back pain.|Cô ấy bị đau lưng.
+suggest|v|/səˈdʒest/|gợi ý (+ V-ing)|I *suggest* taking the early train.|Tôi gợi ý đi chuyến tàu sớm.
 `,
     },
-  ];
+  ]);
 
-  const WORDS = [];
-  for (const t of TOPICS) {
-    for (const line of t.words.trim().split('\n')) {
-      const [w, pos, ipa, vi, ex, exVi] = line.split('|');
-      WORDS.push({ id: w, w, pos, ipa, vi, ex, exVi, topic: t.id });
-    }
-    delete t.words;
-  }
-
-  const out = { TOPICS, WORDS };
+  const out = { TOPICS, WORDS, addTopics };
   if (typeof module !== 'undefined') module.exports = out;
   else Object.assign(root, out);
 })(this);

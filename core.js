@@ -51,11 +51,15 @@
       .filter((id) => cards[id].d <= today)
       .sort((a, b) => (cards[a].d < cards[b].d ? -1 : cards[a].d > cards[b].d ? 1 : 0));
 
+  // A fixed shuffle: look-alike neighbours in the lists (assess, assign, assist) land on different days.
+  const place = {};
+  const placeOf = (w) => (place[w.id] ??= rng(w.id)());
+
   // Own words first, then the chosen topics in turn so that each day is a mix.
   function pickNew(words, cards, topics, n) {
     const fresh = words.filter((w) => !cards[w.id]);
     const own = fresh.filter((w) => w.topic === 'own');
-    const lanes = topics.map((t) => fresh.filter((w) => w.topic === t));
+    const lanes = topics.map((t) => fresh.filter((w) => w.topic === t).sort((x, y) => placeOf(x) - placeOf(y)));
     const out = own.slice(0, n);
     for (let i = 0; out.length < n && lanes.some((l) => i < l.length); i++) {
       for (const l of lanes) if (i < l.length && out.length < n) out.push(l[i]);
@@ -86,6 +90,20 @@
     const t = norm(typed);
     return t !== '' && (t === norm(answerIn(word)) || t === norm(word.w));
   };
+
+  // "luồng (dữ liệu); lô, mẻ" -> ["luồng", "lô", "mẻ"]
+  const senses = (vi) => vi.toLowerCase().replace(/\([^)]*\)/g, '').split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+
+  // The typed word is another word in the bank that shares a meaning with the asked one.
+  function isSynonym(typed, word, words) {
+    const t = norm(typed);
+    if (!t || isAnswer(typed, word)) return false;
+    const want = senses(word.vi);
+    return words.some((x) => norm(x.w) === t && senses(x.vi).some((v) => want.includes(v)));
+  }
+
+  // Words first learned today that have not been typed correctly in the end-of-day test yet.
+  const untested = (cards, today) => Object.keys(cards).filter((id) => cards[id].a === today && !cards[id].k && !cards[id].p);
 
   // Word-level diff (longest common subsequence) between the target sentence and what came back.
   function diff(target, got) {
@@ -177,7 +195,7 @@
 
   const out = {
     dayKey, toDate, addDays, newCard, knownCard, grade, status, dueIds, pickNew, plain, answerIn,
-    tokens, norm, isAnswer, diff, rng, shuffle, pickSentences, streak, pickLesson, MATURE,
+    tokens, norm, isAnswer, isSynonym, untested, diff, rng, shuffle, pickSentences, streak, pickLesson, MATURE,
   };
   if (typeof module !== 'undefined') module.exports = out;
   else root.Core = out;

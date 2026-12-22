@@ -2,7 +2,7 @@
 {
   const {
     dayKey, toDate, addDays, newCard, knownCard, grade, status, dueIds, pickNew, plain, answerIn,
-    isAnswer, diff, shuffle, pickSentences, streak, pickLesson,
+    isAnswer, isSynonym, untested, diff, shuffle, pickSentences, streak, pickLesson,
   } = Core;
 
   const app = document.getElementById('app');
@@ -26,9 +26,10 @@
     v: 1,
     cards: {}, // word id -> spaced repetition card
     own: [], // words the user added
-    log: {}, // day -> { n: new, r: reviews, ok, bad, ld: lesson done, listen, speak, core }
+    log: {}, // day -> { n: new, p: passed the test, r: reviews, ok, bad, ld: lesson done, listen, speak, core }
     done: {}, // 'g:id' | 'r:id' | 'i:id' -> { at, s: score, of }
-    set: { goal: 8, topics: TOPICS.map((t) => t.id), voice: '', rate: 0.95, auto: true },
+    // picked: the user chose the goal; seen: topics that existed at the last save
+    set: { goal: 50, picked: false, topics: TOPICS.map((t) => t.id), seen: TOPICS.map((t) => t.id), voice: '', rate: 0.95, auto: true },
   });
 
   // Also used for imported files, so nothing in here may be trusted.
@@ -39,7 +40,7 @@
     if (!raw || raw.v !== 1) return null;
     for (const [id, c] of Object.entries(obj(raw.cards)))
       if (c && isDay(c.d) && [c.r, c.i, c.e, c.l].every(Number.isFinite))
-        s.cards[id] = { r: c.r, i: c.i, e: c.e, d: c.d, l: c.l, a: isDay(c.a) ? c.a : c.d, ...(c.k ? { k: 1 } : {}) };
+        s.cards[id] = { r: c.r, i: c.i, e: c.e, d: c.d, l: c.l, a: isDay(c.a) ? c.a : c.d, ...(c.k ? { k: 1 } : {}), ...(c.p ? { p: 1 } : {}) };
     for (const w of Array.isArray(raw.own) ? raw.own : [])
       if (w && typeof w.id === 'string' && w.w && w.vi) {
         const t = (k) => String(w[k] || '').slice(0, 400);
@@ -49,9 +50,15 @@
       if (isDay(k)) s.log[k] = Object.fromEntries(Object.entries(obj(L)).filter(([, v]) => typeof v === 'number' || v === true));
     for (const [k, d] of Object.entries(obj(raw.done))) if (d && isDay(d.at)) s.done[k] = { at: d.at, s: Number(d.s) || 0, of: Number(d.of) || 0 };
     const set = obj(raw.set);
-    if (Number.isFinite(set.goal)) s.set.goal = Math.min(50, Math.max(1, set.goal));
+    // The goal used to default to 8; keep an old value only if it was a deliberate choice.
+    if (Number.isFinite(set.goal) && (set.picked || set.goal !== 8)) {
+      s.set.goal = Math.min(100, Math.max(1, Math.round(set.goal)));
+      s.set.picked = !!set.picked;
+    }
     if (Number.isFinite(set.rate)) s.set.rate = Math.min(1.5, Math.max(0.5, set.rate));
-    if (Array.isArray(set.topics)) s.set.topics = s.set.topics.filter((t) => set.topics.includes(t));
+    // Topics added to the app since the last save start switched on.
+    const seen = Array.isArray(set.seen) ? set.seen : ['toeic', 'data', 'interview', 'daily'];
+    if (Array.isArray(set.topics)) s.set.topics = s.set.topics.filter((t) => set.topics.includes(t) || !seen.includes(t));
     if (typeof set.voice === 'string') s.set.voice = set.voice;
     if (typeof set.auto === 'boolean') s.set.auto = set.auto;
     return s;
@@ -90,22 +97,25 @@
     const due = dueWords().length;
     const left = Math.max(0, S.set.goal - (L.n || 0));
     const fresh = left ? pickNew(allWords(), S.cards, S.set.topics, left).length : 0;
+    const toTest = untested(S.cards, dayKey()).length;
     const lesson = lessonOf(pickLesson(GRAMMAR, READING, S.done));
     return [
       { id: 'review', name: 'Ôn từ cũ', done: !due, min: Math.ceil(due / 6), note: due ? `${due} từ đến hạn` : L.r ? `Đã ôn ${L.r} từ` : 'Chưa có từ nào đến hạn' },
-      { id: 'new', name: 'Từ mới', done: !fresh, min: Math.ceil(fresh * 0.75), note: fresh ? `${fresh} từ` : L.n ? `Đã học ${L.n} từ` : 'Bạn đã học hết từ trong các chủ đề đang chọn' },
+      { id: 'new', name: 'Từ mới', done: !fresh, min: Math.ceil(fresh / 2), note: fresh ? (L.n ? `Đã học ${L.n}, còn ${fresh} từ` : `${fresh} từ, mỗi lượt ${Math.min(fresh, LOT)} từ`) : L.n ? `Đã học ${L.n} từ` : 'Bạn đã học hết từ trong các chủ đề đang chọn' },
       { id: 'lesson', name: L.ld ? 'Bài học' : lesson.k === 'g' ? 'Ngữ pháp' : 'Đọc hiểu', done: !!L.ld, min: 4, note: L.ld ? 'Đã xong bài hôm nay' : lesson.title },
       { id: 'listen', name: 'Nghe chép', done: !!L.listen, min: 4, note: L.listen ? 'Đã xong 5 câu' : '5 câu, lấy từ những từ bạn đang học' },
       { id: 'speak', name: 'Luyện nói', done: !!L.speak, min: 4, note: L.speak ? 'Đã xong phần nói' : '3 câu đọc theo, 1 câu hỏi phỏng vấn' },
+      { id: 'test', name: 'Kiểm tra cuối ngày', done: !fresh && !toTest, min: Math.ceil((toTest + fresh) / 7), note: toTest || fresh ? `Thuộc ${L.p || 0} trên ${(L.p || 0) + toTest + fresh} từ mới hôm nay` : L.p ? `Đã thuộc cả ${L.p} từ` : 'Hôm nay không có từ mới' },
     ];
   }
+  const LOT = 10; // new words per sitting
+  const CORE = ['review', 'new', 'test']; // what a day needs to get its stamp
   let stamped = false; // play the stamp animation once, on the next visit to Today
   function record(fn) {
     const L = (S.log[dayKey()] ||= {});
     fn(L);
     if (!L.core) {
-      const [review, fresh] = plan();
-      if (review.done && fresh.done && (L.n || L.r || L.ld || L.listen || L.speak)) {
+      if (plan().every((p) => p.done || !CORE.includes(p.id)) && (L.n || L.r || L.ld || L.listen || L.speak)) {
         L.core = true;
         stamped = true;
       }
@@ -212,7 +222,7 @@
   const marked = (w) => esc(w.ex).replace(/\*([^*]+)\*/, '<mark>$1</mark>');
   const gapped = (w, fill = '') => esc(w.ex).replace(/\*([^*]+)\*/, `<span class="gap">${fill || '&nbsp;'}</span>`);
   const example = (w) => (w.ex ? `<p class="ex">${marked(w)}<span class="vi">${esc(w.exVi)}</span></p>` : '');
-  const POS = { n: 'danh từ', v: 'động từ', adj: 'tính từ', adv: 'trạng từ', prep: 'giới từ', phr: 'cụm từ' };
+  const POS = { n: 'danh từ', v: 'động từ', adj: 'tính từ', adv: 'trạng từ', prep: 'giới từ', conj: 'liên từ', phr: 'cụm từ' };
   const wordHead = (w) => `<div class="head"><div><p class="word" lang="en">${esc(w.w)}</p><p><span class="ipa">${esc(w.ipa)}</span> <span class="mute">${esc(POS[w.pos] || w.pos)}</span></p></div>${speaker(w.w)}</div>`;
 
   // Type the missing word. cb(ok, typed)
@@ -235,6 +245,10 @@
     const go = (e) => {
       e.preventDefault();
       if (!box.value.trim()) return box.focus();
+      if (isSynonym(box.value, w, allWords())) {
+        $('.say').innerHTML = `<b lang="en">${esc(box.value.trim())}</b> cũng đúng nghĩa, nhưng câu này cần một từ khác, bắt đầu bằng <b lang="en">${esc(answerIn(w)[0])}</b> và có ${answerIn(w).replace(/[^\p{L}]/gu, '').length} chữ cái.`;
+        return box.select();
+      }
       box.disabled = true;
       $('#ok').parentElement.remove();
       const ok = isAnswer(box.value, w);
@@ -330,15 +344,15 @@
   function learn() {
     const L = S.log[dayKey()] || {};
     const goal = Math.max(0, S.set.goal - (L.n || 0));
-    const list = pickNew(allWords(), S.cards, S.set.topics, goal);
+    const list = pickNew(allWords(), S.cards, S.set.topics, Math.min(goal, LOT));
     if (!list.length) return goal ? finish('Hết từ mới', 'Bật thêm chủ đề trong Cài đặt, hoặc thêm từ của riêng bạn ở mục Từ vựng.') : finish('Đủ từ mới cho hôm nay', 'Mai học tiếp. Nếu muốn học nhiều hơn mỗi ngày, đổi số từ trong Cài đặt.');
 
     const used = new Set(list.map((w) => w.id));
     let steps = [];
     let i = 0;
     let learned = 0;
-    for (let g = 0; g < list.length; g += 4) {
-      const group = list.slice(g, g + 4);
+    for (let g = 0; g < list.length; g += 5) {
+      const group = list.slice(g, g + 5);
       steps.push(...group.map((w) => ({ k: 'intro', w })), ...shuffle(group).map((w) => ({ k: 'pick', w })), ...shuffle(group).map((w) => ({ k: 'type', w })));
     }
     const answered = (ok) => {
@@ -357,7 +371,11 @@
     };
 
     function show() {
-      if (i >= steps.length) return finish(learned ? `Thêm ${learned} từ mới` : 'Xong phần từ mới', learned ? 'Ngày mai web sẽ hỏi lại những từ này, rồi giãn dần ra nếu bạn nhớ tốt.' : 'Không có từ nào mới với bạn ở lượt này.');
+      if (i >= steps.length) {
+        const n = S.log[dayKey()]?.n || 0;
+        const left = plan().find((p) => p.id === 'new').done ? 0 : S.set.goal - n;
+        return finish(learned ? `Thêm ${learned} từ mới` : 'Xong lượt này', left ? `Hôm nay đã học ${n} trên ${S.set.goal} từ. Nghỉ mắt một chút rồi học lượt tiếp, hoặc để dành lúc khác trong ngày.` : `Đủ ${n} từ cho hôm nay. Làm phần khác trước, rồi quay lại bài kiểm tra cuối ngày để chắc là đã thuộc.`);
+      }
       const { k, w } = steps[i];
       const at = { at: i, of: steps.length };
       if (k === 'intro') {
@@ -392,6 +410,48 @@
         });
       } else typeWord(w, at.at, at.of, answered);
     }
+    show();
+  }
+
+  // --- Last step: type every word learned today, until each one is right -----------
+  function test() {
+    const m = byId();
+    const list = shuffle(untested(S.cards, dayKey()).filter((id) => m.has(id)).map((id) => m.get(id)));
+    if (!list.length) return plan().find((p) => p.id === 'new').done ? finish('Không còn từ nào để kiểm tra', 'Mọi từ mới hôm nay bạn đều đã thuộc.') : finish('Chưa có từ để kiểm tra', 'Học vài từ mới trước, rồi quay lại đây.');
+    const queue = list.slice();
+    const missed = new Set();
+    let i = 0;
+    const show = () => {
+      if (i >= queue.length) {
+        const more = plan().find((p) => p.id === 'new');
+        return finish(`Đã thuộc ${list.length} từ`, `${missed.size ? `Đúng ngay lần đầu ${list.length - missed.size} từ. Hay nhầm: <b lang="en">${[...missed].slice(0, 12).map((w) => esc(w.w)).join(', ')}</b>.` : 'Đúng hết ngay lần đầu.'}${more.done ? '' : ` Hôm nay còn ${more.note.replace(/^.*còn /, '')} chưa học.`}`);
+      }
+      const w = queue[i];
+      typeWord(w, i, queue.length, (ok) => {
+        const pass = () => {
+          S.cards[w.id].p = 1;
+          record((L) => bump(L, 'p'));
+        };
+        const go = () => {
+          i++;
+          show();
+        };
+        if (ok) {
+          pass();
+          return next('Tiếp tục', go);
+        }
+        next('Tiếp tục', () => {
+          missed.add(w);
+          queue.push(w);
+          go();
+        });
+        $('.foot').insertAdjacentHTML('beforeend', '<button class="btn line" id="typo">Tôi gõ nhầm</button>');
+        $('#typo').onclick = () => {
+          pass();
+          go();
+        };
+      });
+    };
     show();
   }
 
@@ -662,8 +722,8 @@
       : core
         ? 'Ngày hôm nay đã được đóng dấu. Các phần còn lại giúp bạn nghe, đọc và nói tốt hơn.'
         : started
-          ? 'Xong phần ôn từ và từ mới là hôm nay được đóng dấu.'
-          : 'Mỗi ngày năm phần ngắn. Xong phần ôn từ và từ mới là ngày đó được đóng dấu.';
+          ? 'Ôn xong, học đủ từ mới và qua bài kiểm tra là hôm nay được đóng dấu.'
+          : `Mỗi ngày ${S.set.goal} từ mới. Ôn xong, học đủ và qua bài kiểm tra cuối ngày là ngày đó được đóng dấu.`;
     app.innerHTML = `<div class="today">
       <div class="bloc"><div class="tin"></div><div class="stub"></div>
         <div class="sheet${d.getDay() === 0 ? ' sunday' : ''}"><p class="mon">Tháng ${d.getMonth() + 1}, ${d.getFullYear()}</p><p class="num">${d.getDate()}</p><p class="dow">${DOW[d.getDay()]}</p>
@@ -808,7 +868,7 @@
     const opt = (v, label, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(label)}</option>`;
     app.innerHTML = `<div class="page"><h1>Cài đặt</h1><div class="two">
       <section class="set"><h2>Học mỗi ngày</h2>
-        <label class="lab">Số từ mới mỗi ngày<select class="field" id="goal">${[...new Set([3, 5, 8, 10, 15, 20, S.set.goal])].sort((a, b) => a - b).map((n) => opt(n, `${n} từ`, n === S.set.goal)).join('')}</select></label>
+        <label class="lab">Số từ mới mỗi ngày<select class="field" id="goal">${[...new Set([5, 10, 20, 30, 40, 50, S.set.goal])].sort((a, b) => a - b).map((n) => opt(n, `${n} từ`, n === S.set.goal)).join('')}</select></label>
         <div><b>Chủ đề lấy từ mới</b>${TOPICS.map((t) => `<label class="check"><input type="checkbox" id="t-${t.id}" data-topic="${t.id}"${S.set.topics.includes(t.id) ? ' checked' : ''}> ${t.name}</label>`).join('')}</div></section>
       <section class="set"><h2>Giọng đọc</h2>${voiceNote()}
         <label class="lab">Giọng<select class="field" id="voice"${vs.length ? '' : ' disabled'}>${vs.map((v) => opt(v.voiceURI, `${v.name.replace(/^Microsoft /, '')} (${v.lang})`, v === now || v.voiceURI === now?.voiceURI)).join('')}</select></label>
@@ -823,7 +883,10 @@
       S.set[k] = f(e.target);
       save();
     };
-    $('#goal').onchange = put('goal', (x) => Number(x.value));
+    $('#goal').onchange = put('goal', (x) => {
+      S.set.picked = true;
+      return Number(x.value);
+    });
     $('#voice').onchange = put('voice', (x) => x.value);
     $('#rate').onchange = put('rate', (x) => Number(x.value));
     $('#auto').onchange = put('auto', (x) => x.checked);
@@ -869,6 +932,7 @@
     },
     listen: listenStep,
     speak: speakStep,
+    test,
   };
   function render() {
     cleanup?.();
