@@ -181,3 +181,15 @@ test('debt: carries what was missed, can be paid back, never exceeds one goal', 
   assert.equal(C.debt({ [d(1)]: { p: 12, core: true } }, d(1), T, 50), 0, 'a stamped day owes nothing');
   assert.equal(C.debt({}, T, T, 50, 20), 20);
 });
+
+test('faint letters: half of a word, and following it while typing', () => {
+  assert.equal(C.halfOf('deadline'), 'd_a_l_n_');
+  assert.equal(C.halfOf('put off'), 'p_t o_f');
+  assert.equal(C.halfOf('long-term'), 'l_n_-t_r_');
+  assert.ok(C.follows('', 'Trade-off'));
+  assert.ok(C.follows('trade o', 'Trade-off'));
+  assert.ok(C.follows('trade-off ', 'Trade-off'));
+  assert.ok(!C.follows('trad3', 'Trade-off'));
+  assert.ok(!C.follows('trade-offs', 'Trade-off'));
+  for (const w of WORDS) assert.equal(C.halfOf(w.w).length, w.w.length);
+});

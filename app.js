@@ -2,7 +2,7 @@
 {
   const {
     dayKey, toDate, addDays, newCard, knownCard, grade, status, dueIds, pickNew, plain, answerIn,
-    isAnswer, isSynonym, nearMiss, untested, debt, diff, shuffle, pickSentences, streak, pickLesson,
+    isAnswer, isSynonym, halfOf, follows, nearMiss, untested, debt, diff, shuffle, pickSentences, streak, pickLesson,
   } = Core;
 
   const app = document.getElementById('app');
@@ -260,18 +260,33 @@
   const POS = { n: 'danh từ', v: 'động từ', adj: 'tính từ', adv: 'trạng từ', prep: 'giới từ', conj: 'liên từ', phr: 'cụm từ' };
   const wordHead = (w) => `<div class="head"><div><p class="word" lang="en">${esc(w.w)}</p><p><span class="ipa">${esc(w.ipa)}</span> <span class="mute">${esc(POS[w.pos] || w.pos)}</span></p></div>${speaker(w.w)}</div>`;
 
-  // Type the missing word. cb(ok, typed)
-  function typeWord(w, at, of, cb, foot = '', hint = true) {
+  // An input with the word faint inside it. What is typed covers the faint letters one by one.
+  const traceBox = (faint) => `<div class="trace"><span class="faint" lang="en" aria-hidden="true"><i></i><span>${esc(faint)}</span></span><input class="field" id="typed" lang="en" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false"></div>`;
+  function trace(box, answer, faint) {
+    const [typed, rest] = box.previousElementSibling.children;
+    box.oninput = () => {
+      if (/^\s/.test(box.value)) box.value = box.value.trimStart();
+      typed.textContent = box.value;
+      rest.textContent = faint.slice(box.value.length);
+      box.classList.toggle('off', !follows(box.value, answer));
+    };
+  }
+
+  // Type the missing word. cb(ok, typed). half: show every second letter faintly.
+  function typeWord(w, at, of, cb, { foot = '', hint = true, half = false } = {}) {
     let slipped = false;
+    const faint = half ? halfOf(answerIn(w)) : '';
+    if (half) hint = false;
     frame({
       at, of, foot,
       body: `<p class="mean">${esc(w.vi)}</p>${w.ex ? `<p class="ask" lang="en">${gapped(w)}</p>` : ''}
-        <form><label class="small mute" for="typed">Gõ từ còn thiếu</label>
-        <input class="field" id="typed" lang="en" autocomplete="off" autocapitalize="none" spellcheck="false"></form>
+        <form><label class="small mute" for="typed">${half ? 'Chữ mờ chỉ còn một nửa, bạn tự điền phần thiếu' : 'Tự nhớ và gõ từ còn thiếu'}</label>
+        ${half ? traceBox(faint) : '<input class="field" id="typed" lang="en" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false">'}</form>
         <div class="inline"><button class="btn" id="ok">Kiểm tra</button>${hint ? '<button class="btn line" id="hint" type="button">Gợi ý chữ đầu</button>' : ''}</div>
         <div class="say" aria-live="polite"></div>`,
     });
     const box = $('#typed');
+    if (half) trace(box, answerIn(w), faint);
     box.focus({ preventScroll: true });
     if (hint) $('#hint').onclick = () => {
       const a = answerIn(w);
@@ -364,7 +379,7 @@
         typeWord(w, i, queue.length, (ok) => {
           if (ok) return grades(['hard', 'good', 'easy']);
           next('Tiếp tục', () => mark('again'));
-        }, undoBtn());
+        }, { foot: undoBtn() });
         return bindUndo();
       }
       frame({ at: i, of: queue.length, body: `${wordHead(w)}<div id="back"></div>`, foot: `${undoBtn()}<button class="btn" id="flip">Xem nghĩa</button>` });
@@ -391,7 +406,7 @@
     let learned = 0;
     for (let g = 0; g < list.length; g += 5) {
       const group = list.slice(g, g + 5);
-      steps.push(...group.map((w) => ({ k: 'intro', w })), ...shuffle(group).map((w) => ({ k: 'pick', w })), ...shuffle(group).map((w) => ({ k: 'type', w })));
+      steps.push(...group.map((w) => ({ k: 'copy', w })), ...shuffle(group).map((w) => ({ k: 'half', w })), ...shuffle(group).map((w) => ({ k: 'type', w })));
     }
     const answered = (ok) => {
       const s = steps[i];
@@ -417,37 +432,40 @@
       }
       const { k, w } = steps[i];
       const at = { at: i, of: steps.length };
-      if (k === 'intro') {
-        frame({ ...at, body: `<p class="mute small">Từ mới, ${esc(topicName(w.topic))}</p>${wordHead(w)}<p class="mean">${esc(w.vi)}</p>${example(w)}${w.ex ? `<div class="inline"><button class="btn line" data-say="${esc(plain(w.ex))}">${icon('sound')} Nghe cả câu</button></div>` : ''}${voiceNote()}`,
+      if (k === 'copy') {
+        frame({ ...at, body: `<p class="mute small">Từ mới, ${esc(topicName(w.topic))}</p>
+          <div class="head"><div><p class="mean">${esc(w.vi)}</p><p><span class="ipa">${esc(w.ipa)}</span> <span class="mute">${esc(POS[w.pos] || w.pos)}</span></p></div>${speaker(w.w)}</div>
+          <form><label class="small mute" for="typed">Viết theo chữ mờ</label>${traceBox(w.w)}</form>
+          <div class="say" aria-live="polite"></div>
+          ${example(w)}${w.ex ? `<div class="inline"><button class="btn line" data-say="${esc(plain(w.ex))}">${icon('sound')} Nghe cả câu</button></div>` : ''}${voiceNote()}`,
           foot: '<button class="btn line" id="known">Tôi biết từ này rồi</button><button class="btn" id="next">Tiếp tục</button>' });
         auto(w.w);
-        $('#next').onclick = () => {
+        const box = $('#typed');
+        trace(box, w.w, w.w);
+        box.addEventListener('input', () => ($('.say').textContent = ''));
+        box.focus({ preventScroll: true });
+        $('form').onsubmit = $('#next').onclick = (e) => {
+          e.preventDefault();
+          if (!isAnswer(box.value, { w: w.w })) {
+            $('.say').textContent = box.value ? 'Chưa khớp với chữ mờ. Sửa lại rồi bấm Tiếp tục.' : 'Gõ theo chữ mờ trước đã.';
+            return box.focus();
+          }
           i++;
           show();
         };
-        $('#next').focus({ preventScroll: true });
         $('#known').onclick = () => {
           S.cards[w.id] = knownCard(dayKey());
           steps = steps.filter((s, j) => j < i || s.w !== w);
           const [sub] = freshWords(1, used);
           if (sub) {
             used.add(sub.id);
-            steps.splice(i, 0, { k: 'intro', w: sub });
-            steps.push({ k: 'pick', w: sub }, { k: 'type', w: sub });
+            steps.splice(i, 0, { k: 'copy', w: sub });
+            steps.push({ k: 'half', w: sub }, { k: 'type', w: sub });
           }
           record(() => {});
           show();
         };
-      } else if (k === 'pick') {
-        const pool = shuffle(allWords().filter((x) => x.vi !== w.vi && x.w !== w.w));
-        const wrong = [...pool.filter((x) => x.topic === w.topic && x.pos === w.pos), ...pool].filter((x, j, a) => a.indexOf(x) === j).slice(0, 3);
-        frame({ ...at, body: `${wordHead(w)}<div class="opts"></div><div class="say" aria-live="polite"></div>` });
-        auto(w.w);
-        choices([w.vi, ...wrong.map((x) => x.vi)], (ok) => {
-          $('.say').innerHTML = verdict(ok, `<b lang="en">${esc(w.w)}</b>: ${esc(w.vi)}.`);
-          answered(ok);
-        });
-      } else typeWord(w, at.at, at.of, answered);
+      } else typeWord(w, at.at, at.of, answered, { half: k === 'half' });
     }
     show();
   }
@@ -498,7 +516,7 @@
           i++;
           show();
         });
-      }, '', false);
+      }, { hint: false });
     };
     show();
   }

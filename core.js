@@ -102,6 +102,18 @@
     return words.some((x) => norm(x.w) === t && senses(x.vi).some((v) => want.includes(v)));
   }
 
+  // "deadline" -> "d_a_l_n_": every second letter of each word is left for the learner.
+  const halfOf = (s) => {
+    let n = 0;
+    return [...s].map((ch) => (/\p{L}/u.test(ch) ? (n++ % 2 ? '_' : ch) : ((n = 0), ch))).join('');
+  };
+
+  // True while what is typed so far follows the word; a space and a hyphen count as the same.
+  const follows = (typed, answer) => {
+    const flat = (s) => s.toLowerCase().replace(/[-\s]/g, ' ');
+    return flat(answer).startsWith(flat(typed)) || flat(typed).trimEnd() === flat(answer);
+  };
+
   // A slip of the keyboard, not a wrong word: one letter off, or two in a long word.
   function nearMiss(typed, word) {
     const t = norm(typed);
@@ -221,7 +233,7 @@
 
   const out = {
     dayKey, toDate, addDays, newCard, knownCard, grade, status, dueIds, pickNew, plain, answerIn,
-    tokens, norm, isAnswer, isSynonym, nearMiss, untested, debt, diff, rng, shuffle, pickSentences, streak, pickLesson, MATURE,
+    tokens, norm, isAnswer, isSynonym, halfOf, follows, nearMiss, untested, debt, diff, rng, shuffle, pickSentences, streak, pickLesson, MATURE,
   };
   if (typeof module !== 'undefined') module.exports = out;
   else root.Core = out;

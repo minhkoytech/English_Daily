@@ -13,7 +13,7 @@ Progress is stored in the browser (localStorage), per address. The file on disk 
 ## A day
 
 1. **Review**: words that are due. New words are recognised; from a 3-day interval on, you type them from the meaning.
-2. **New words**: 50 a day by default, in sittings of 10, each with audio, an example and two exercises.
+2. **New words**: 50 a day by default, in sittings of 10. The Vietnamese meaning comes first, and the English word is typed three times: over the faint word, over every second letter, then from memory.
 3. **Typing test**: type every new word of the day from its meaning. A missed word has to be typed correctly twice more.
 4. **Grammar or reading**, **dictation** and **speaking**: about 4 minutes each.
 
