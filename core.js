@@ -102,8 +102,34 @@
     return words.some((x) => norm(x.w) === t && senses(x.vi).some((v) => want.includes(v)));
   }
 
-  // Words first learned today that have not been typed correctly in the end-of-day test yet.
-  const untested = (cards, today) => Object.keys(cards).filter((id) => cards[id].a === today && !cards[id].k && !cards[id].p);
+  // A slip of the keyboard, not a wrong word: one letter off, or two in a long word.
+  function nearMiss(typed, word) {
+    const t = norm(typed);
+    if (!t || isAnswer(typed, word)) return false;
+    return [norm(answerIn(word)), norm(word.w)].some((a) => {
+      if (a.length < 4) return false;
+      let row = Array.from({ length: a.length + 1 }, (_, n) => n);
+      for (let x = 1; x <= t.length; x++) {
+        const prev = row;
+        row = [x];
+        for (let y = 1; y <= a.length; y++) row[y] = Math.min(prev[y] + 1, row[y - 1] + 1, prev[y - 1] + (t[x - 1] === a[y - 1] ? 0 : 1));
+      }
+      return row[a.length] <= (a.length >= 8 ? 2 : 1);
+    });
+  }
+
+  // Words first learned on or after a day that have not passed the typing test yet.
+  const untested = (cards, from) => Object.keys(cards).filter((id) => cards[id].a >= from && !cards[id].k && !cards[id].p);
+
+  // Words still owed from earlier days. Never more than one day's goal, so it can always be paid back.
+  function debt(log, since, today, goal, start = 0) {
+    let d = Math.min(goal, start);
+    for (let k = since; k < today; k = addDays(k, 1)) {
+      const L = log[k] || {};
+      d = L.core ? 0 : Math.min(goal, Math.max(0, d + goal - (L.p || 0)));
+    }
+    return d;
+  }
 
   // Word-level diff (longest common subsequence) between the target sentence and what came back.
   function diff(target, got) {
@@ -195,7 +221,7 @@
 
   const out = {
     dayKey, toDate, addDays, newCard, knownCard, grade, status, dueIds, pickNew, plain, answerIn,
-    tokens, norm, isAnswer, isSynonym, untested, diff, rng, shuffle, pickSentences, streak, pickLesson, MATURE,
+    tokens, norm, isAnswer, isSynonym, nearMiss, untested, debt, diff, rng, shuffle, pickSentences, streak, pickLesson, MATURE,
   };
   if (typeof module !== 'undefined') module.exports = out;
   else root.Core = out;

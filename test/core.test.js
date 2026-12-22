@@ -152,8 +152,32 @@ test('a synonym is recognised, other words and the answer itself are not', () =>
   assert.ok(!C.isSynonym('', by('procrastinate'), WORDS));
 });
 
-test('end-of-day test: only words first learned today, not known ones, until passed', () => {
-  const old = { ...C.newCard(C.addDays(T, -1)) };
-  const cards = { a: C.newCard(T), b: { ...C.newCard(T), p: 1 }, c: C.knownCard(T), d: old };
+test('typing test: words learned since a day, not known ones, until passed', () => {
+  const y = C.addDays(T, -1);
+  const cards = { a: C.newCard(T), b: { ...C.newCard(T), p: 1 }, c: C.knownCard(T), d: C.newCard(y) };
   assert.deepEqual(C.untested(cards, T), ['a']);
+  assert.deepEqual(C.untested(cards, y), ['a', 'd']);
+});
+
+test('near miss: small slips only, never the right answer or another word', () => {
+  const w = { w: 'deadline', ex: 'Meet the *deadline*.' };
+  assert.ok(C.nearMiss('dedline', w));
+  assert.ok(C.nearMiss('daedline', w));
+  assert.ok(!C.nearMiss('deadline', w));
+  assert.ok(!C.nearMiss('headlights', w));
+  assert.ok(!C.nearMiss('', w));
+  assert.ok(!C.nearMiss('ax', { w: 'tax', ex: '' }), 'short words must be exact');
+  assert.ok(!C.nearMiss('lead', { w: 'loan', ex: '' }));
+});
+
+test('debt: carries what was missed, can be paid back, never exceeds one goal', () => {
+  const d = (n) => C.addDays(T, -n);
+  assert.equal(C.debt({}, T, T, 50), 0, 'nothing is owed on the first day');
+  assert.equal(C.debt({ [d(1)]: { p: 30 } }, d(1), T, 50), 20);
+  assert.equal(C.debt({}, d(5), T, 50), 50, 'five missed days');
+  assert.equal(C.debt({ [d(2)]: { p: 30 }, [d(1)]: { p: 70 } }, d(2), T, 50), 0, 'paid back');
+  assert.equal(C.debt({ [d(2)]: { p: 30 }, [d(1)]: { p: 60 } }, d(2), T, 50), 10);
+  assert.equal(C.debt({ [d(2)]: { p: 90 } }, d(2), T, 50), 50, 'extra words are not saved up');
+  assert.equal(C.debt({ [d(1)]: { p: 12, core: true } }, d(1), T, 50), 0, 'a stamped day owes nothing');
+  assert.equal(C.debt({}, T, T, 50, 20), 20);
 });

@@ -14,14 +14,21 @@ Progress is stored in the browser (localStorage), per address. The file on disk 
 
 1. **Review**: words that are due. New words are recognised; from a 3-day interval on, you type them from the meaning.
 2. **New words**: 50 a day by default, in sittings of 10, each with audio, an example and two exercises.
-3. **Grammar or reading**: one short lesson, taking turns.
-4. **Dictation**: 5 sentences built from words you are studying.
-5. **Speaking**: 3 sentences to repeat, then one interview question.
-6. **End-of-day test**: type every new word of the day from its meaning. Misses come back until they are right.
+3. **Typing test**: type every new word of the day from its meaning. A missed word has to be typed correctly twice more.
+4. **Grammar or reading**, **dictation** and **speaking**: about 4 minutes each.
 
-A day gets its stamp, and counts toward the streak, once 1, 2 and 6 are done.
+A day gets its stamp, and counts toward the streak, once 1 to 3 are done.
 
-At 50 words a day, reviews grow to roughly 100 a day after one week and 200 after three (simulated with 85% recall). The number of new words can be lowered in Settings.
+### Strict mode
+
+On by default. It asks for at least 50 known words every day:
+
+- Part 4 stays locked until the words are known.
+- Words missed today are added to tomorrow's target, up to one extra day's worth.
+- The daily goal cannot go below 50, and turning topics off does not reduce it.
+- Turning strict mode off takes effect the next day.
+
+At 50 words a day, reviews grow to roughly 100 a day after one week and 200 after three (simulated with 85% recall). With strict mode off, the number of new words can be lowered in Settings.
 
 ## Content
 

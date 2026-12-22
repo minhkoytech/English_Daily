@@ -2,7 +2,7 @@
 {
   const {
     dayKey, toDate, addDays, newCard, knownCard, grade, status, dueIds, pickNew, plain, answerIn,
-    isAnswer, isSynonym, untested, diff, shuffle, pickSentences, streak, pickLesson,
+    isAnswer, isSynonym, nearMiss, untested, debt, diff, shuffle, pickSentences, streak, pickLesson,
   } = Core;
 
   const app = document.getElementById('app');
@@ -17,19 +17,23 @@
     close: '<path d="M6 6l12 12M18 6 6 18"/>',
     left: '<path d="m14 6-6 6 6 6"/>',
     right: '<path d="m10 6 6 6-6 6"/>',
+    lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   };
   const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`;
 
   // --- Saved state ---------------------------------------------------------
   const KEY = 'english-daily';
+  const MUST = 50; // the least a day can ask for in strict mode
   const blank = () => ({
     v: 1,
     cards: {}, // word id -> spaced repetition card
     own: [], // words the user added
     log: {}, // day -> { n: new, p: passed the test, r: reviews, ok, bad, ld: lesson done, listen, speak, core }
     done: {}, // 'g:id' | 'r:id' | 'i:id' -> { at, s: score, of }
-    // picked: the user chose the goal; seen: topics that existed at the last save
-    set: { goal: 50, picked: false, topics: TOPICS.map((t) => t.id), seen: TOPICS.map((t) => t.id), voice: '', rate: 0.95, auto: true },
+    // picked: the user chose the goal; seen: topics that existed at the last save.
+    // Strict mode: since = first day that counts; debt is added up from the day `mark`,
+    // starting at `owed`; off = day it ends (always tomorrow or later when it is set).
+    set: { strict: true, since: dayKey(), mark: dayKey(), owed: 0, off: '', goal: MUST, picked: false, topics: TOPICS.map((t) => t.id), seen: TOPICS.map((t) => t.id), voice: '', rate: 0.95, auto: true },
   });
 
   // Also used for imported files, so nothing in here may be trusted.
@@ -40,7 +44,7 @@
     if (!raw || raw.v !== 1) return null;
     for (const [id, c] of Object.entries(obj(raw.cards)))
       if (c && isDay(c.d) && [c.r, c.i, c.e, c.l].every(Number.isFinite))
-        s.cards[id] = { r: c.r, i: c.i, e: c.e, d: c.d, l: c.l, a: isDay(c.a) ? c.a : c.d, ...(c.k ? { k: 1 } : {}), ...(c.p ? { p: 1 } : {}) };
+        s.cards[id] = { r: c.r, i: c.i, e: c.e, d: c.d, l: c.l, a: isDay(c.a) ? c.a : c.d, ...(c.k ? { k: 1 } : {}), ...(c.p ? { p: 1 } : {}), ...(c.m > 1 ? { m: 2 } : {}) };
     for (const w of Array.isArray(raw.own) ? raw.own : [])
       if (w && typeof w.id === 'string' && w.w && w.vi) {
         const t = (k) => String(w[k] || '').slice(0, 400);
@@ -56,6 +60,12 @@
       s.set.picked = !!set.picked;
     }
     if (Number.isFinite(set.rate)) s.set.rate = Math.min(1.5, Math.max(0.5, set.rate));
+    s.set.strict = set.strict !== false;
+    if (isDay(set.since)) s.set.since = set.since;
+    s.set.mark = isDay(set.mark) ? set.mark : s.set.since;
+    if (isDay(set.off)) s.set.off = set.off;
+    if (Number.isFinite(set.owed)) s.set.owed = Math.min(100, Math.max(0, Math.round(set.owed)));
+    if (s.set.strict && !(s.set.off && dayKey() >= s.set.off)) s.set.goal = Math.max(MUST, s.set.goal);
     // Topics added to the app since the last save start switched on.
     const seen = Array.isArray(set.seen) ? set.seen : ['toeic', 'data', 'interview', 'daily'];
     if (Array.isArray(set.topics)) s.set.topics = s.set.topics.filter((t) => set.topics.includes(t) || !seen.includes(t));
@@ -92,22 +102,47 @@
     const [k, id] = [key[0], key.slice(2)];
     return { k, ...{ g: GRAMMAR, r: READING, i: INTERVIEW }[k].find((x) => x.id === id) };
   };
+  const strict = () => S.set.strict && !(S.set.off && dayKey() >= S.set.off);
+  function toTest() {
+    const m = byId();
+    return untested(S.cards, strict() ? S.set.since : dayKey()).filter((id) => m.has(id)).map((id) => m.get(id));
+  }
+  // target: words to know today; p: known; wait: learned but not tested; left: not learned yet
+  function quota() {
+    const owed = strict() ? debt(S.log, S.set.mark, dayKey(), S.set.goal, S.set.owed) : 0;
+    const p = S.log[dayKey()]?.p || 0;
+    const wait = toTest().length;
+    const target = S.set.goal + owed;
+    return { owed, p, wait, target, left: Math.max(0, target - p - wait) };
+  }
+  function freshWords(n, skip = new Set()) {
+    const pool = allWords().filter((w) => !skip.has(w.id));
+    const out = pickNew(pool, S.cards, S.set.topics, n);
+    // In strict mode switching topics off is no way around the goal.
+    if (strict() && out.length < n) out.push(...pickNew(pool.filter((w) => w.topic !== 'own'), S.cards, TOPICS.map((t) => t.id).filter((t) => !S.set.topics.includes(t)), n - out.length));
+    return out;
+  }
   function plan() {
     const L = S.log[dayKey()] || {};
     const due = dueWords().length;
-    const left = Math.max(0, S.set.goal - (L.n || 0));
-    const fresh = left ? pickNew(allWords(), S.cards, S.set.topics, left).length : 0;
-    const toTest = untested(S.cards, dayKey()).length;
+    const q = quota();
+    const fresh = q.left ? freshWords(q.left).length : 0;
     const lesson = lessonOf(pickLesson(GRAMMAR, READING, S.done));
-    return [
+    const known = q.p + q.wait;
+    const words = [
       { id: 'review', name: 'Ôn từ cũ', done: !due, min: Math.ceil(due / 6), note: due ? `${due} từ đến hạn` : L.r ? `Đã ôn ${L.r} từ` : 'Chưa có từ nào đến hạn' },
-      { id: 'new', name: 'Từ mới', done: !fresh, min: Math.ceil(fresh / 2), note: fresh ? (L.n ? `Đã học ${L.n}, còn ${fresh} từ` : `${fresh} từ, mỗi lượt ${Math.min(fresh, LOT)} từ`) : L.n ? `Đã học ${L.n} từ` : 'Bạn đã học hết từ trong các chủ đề đang chọn' },
+      { id: 'new', name: 'Từ mới', done: !fresh, min: Math.ceil(fresh / 2), n: fresh, note: fresh ? (known ? `Đã học ${known}, còn ${fresh} từ` : `${fresh} từ, mỗi lượt ${Math.min(fresh, LOT)} từ`) : known ? `Đã học ${known} từ` : 'Bạn đã học hết từ trong kho' },
+    ];
+    const test = { id: 'test', name: 'Kiểm tra thuộc từ', done: !fresh && !q.wait, min: Math.ceil((q.wait + fresh) / 7), n: q.wait, note: q.wait || fresh ? `Thuộc ${q.p} trên ${q.p + q.wait + fresh} từ` : q.p ? `Đã thuộc cả ${q.p} từ` : 'Hôm nay không có từ mới' };
+    const rest = [
       { id: 'lesson', name: L.ld ? 'Bài học' : lesson.k === 'g' ? 'Ngữ pháp' : 'Đọc hiểu', done: !!L.ld, min: 4, note: L.ld ? 'Đã xong bài hôm nay' : lesson.title },
       { id: 'listen', name: 'Nghe chép', done: !!L.listen, min: 4, note: L.listen ? 'Đã xong 5 câu' : '5 câu, lấy từ những từ bạn đang học' },
       { id: 'speak', name: 'Luyện nói', done: !!L.speak, min: 4, note: L.speak ? 'Đã xong phần nói' : '3 câu đọc theo, 1 câu hỏi phỏng vấn' },
-      { id: 'test', name: 'Kiểm tra cuối ngày', done: !fresh && !toTest, min: Math.ceil((toTest + fresh) / 7), note: toTest || fresh ? `Thuộc ${L.p || 0} trên ${(L.p || 0) + toTest + fresh} từ mới hôm nay` : L.p ? `Đã thuộc cả ${L.p} từ` : 'Hôm nay không có từ mới' },
     ];
+    return strict() ? [...words, test, ...rest] : [...words, ...rest, test];
   }
+  // Strict mode keeps everything else shut until the words are known.
+  const locked = (p = plan()) => strict() && !S.log[dayKey()]?.core && p.some((x) => CORE.includes(x.id) && !x.done);
   const LOT = 10; // new words per sitting
   const CORE = ['review', 'new', 'test']; // what a day needs to get its stamp
   let stamped = false; // play the stamp animation once, on the next visit to Today
@@ -226,18 +261,19 @@
   const wordHead = (w) => `<div class="head"><div><p class="word" lang="en">${esc(w.w)}</p><p><span class="ipa">${esc(w.ipa)}</span> <span class="mute">${esc(POS[w.pos] || w.pos)}</span></p></div>${speaker(w.w)}</div>`;
 
   // Type the missing word. cb(ok, typed)
-  function typeWord(w, at, of, cb, foot = '') {
+  function typeWord(w, at, of, cb, foot = '', hint = true) {
+    let slipped = false;
     frame({
       at, of, foot,
       body: `<p class="mean">${esc(w.vi)}</p>${w.ex ? `<p class="ask" lang="en">${gapped(w)}</p>` : ''}
         <form><label class="small mute" for="typed">Gõ từ còn thiếu</label>
         <input class="field" id="typed" lang="en" autocomplete="off" autocapitalize="none" spellcheck="false"></form>
-        <div class="inline"><button class="btn" id="ok">Kiểm tra</button><button class="btn line" id="hint" type="button">Gợi ý chữ đầu</button></div>
+        <div class="inline"><button class="btn" id="ok">Kiểm tra</button>${hint ? '<button class="btn line" id="hint" type="button">Gợi ý chữ đầu</button>' : ''}</div>
         <div class="say" aria-live="polite"></div>`,
     });
     const box = $('#typed');
     box.focus({ preventScroll: true });
-    $('#hint').onclick = () => {
+    if (hint) $('#hint').onclick = () => {
       const a = answerIn(w);
       box.placeholder = `${a[0]}${' _'.repeat(a.length - 1)}`;
       box.focus();
@@ -247,6 +283,11 @@
       if (!box.value.trim()) return box.focus();
       if (isSynonym(box.value, w, allWords())) {
         $('.say').innerHTML = `<b lang="en">${esc(box.value.trim())}</b> cũng đúng nghĩa, nhưng câu này cần một từ khác, bắt đầu bằng <b lang="en">${esc(answerIn(w)[0])}</b> và có ${answerIn(w).replace(/[^\p{L}]/gu, '').length} chữ cái.`;
+        return box.select();
+      }
+      if (!slipped && nearMiss(box.value, w)) {
+        slipped = true;
+        $('.say').innerHTML = 'Gần đúng rồi, sai chính tả một chút. Gõ lại một lần nữa.';
         return box.select();
       }
       box.disabled = true;
@@ -323,8 +364,6 @@
         typeWord(w, i, queue.length, (ok) => {
           if (ok) return grades(['hard', 'good', 'easy']);
           next('Tiếp tục', () => mark('again'));
-          $('.foot').insertAdjacentHTML('beforeend', '<button class="btn line" id="typo">Tôi gõ nhầm</button>');
-          $('#typo').onclick = () => grades(['hard', 'good', 'easy']);
         }, undoBtn());
         return bindUndo();
       }
@@ -342,9 +381,8 @@
 
   // --- Step 2: new words ----------------------------------------------------------
   function learn() {
-    const L = S.log[dayKey()] || {};
-    const goal = Math.max(0, S.set.goal - (L.n || 0));
-    const list = pickNew(allWords(), S.cards, S.set.topics, Math.min(goal, LOT));
+    const goal = quota().left;
+    const list = freshWords(Math.min(goal, LOT));
     if (!list.length) return goal ? finish('Hết từ mới', 'Bật thêm chủ đề trong Cài đặt, hoặc thêm từ của riêng bạn ở mục Từ vựng.') : finish('Đủ từ mới cho hôm nay', 'Mai học tiếp. Nếu muốn học nhiều hơn mỗi ngày, đổi số từ trong Cài đặt.');
 
     const used = new Set(list.map((w) => w.id));
@@ -372,9 +410,10 @@
 
     function show() {
       if (i >= steps.length) {
-        const n = S.log[dayKey()]?.n || 0;
-        const left = plan().find((p) => p.id === 'new').done ? 0 : S.set.goal - n;
-        return finish(learned ? `Thêm ${learned} từ mới` : 'Xong lượt này', left ? `Hôm nay đã học ${n} trên ${S.set.goal} từ. Nghỉ mắt một chút rồi học lượt tiếp, hoặc để dành lúc khác trong ngày.` : `Đủ ${n} từ cho hôm nay. Làm phần khác trước, rồi quay lại bài kiểm tra cuối ngày để chắc là đã thuộc.`);
+        const q = quota();
+        const got = q.p + q.wait;
+        const more = !plan().find((p) => p.id === 'new').done;
+        return finish(learned ? `Thêm ${learned} từ mới` : 'Xong lượt này', more ? `Hôm nay đã học ${got} trên ${q.target} từ. Nghỉ mắt một chút rồi học lượt tiếp, hoặc để dành lúc khác trong ngày.` : `Đã học đủ ${got} từ. ${strict() ? 'Giờ làm bài kiểm tra: gõ đúng hết mới tính là thuộc.' : 'Làm phần khác trước, rồi quay lại bài kiểm tra để chắc là đã thuộc.'}`);
       }
       const { k, w } = steps[i];
       const at = { at: i, of: steps.length };
@@ -390,7 +429,7 @@
         $('#known').onclick = () => {
           S.cards[w.id] = knownCard(dayKey());
           steps = steps.filter((s, j) => j < i || s.w !== w);
-          const [sub] = pickNew(allWords().filter((x) => !used.has(x.id)), S.cards, S.set.topics, 1);
+          const [sub] = freshWords(1, used);
           if (sub) {
             used.add(sub.id);
             steps.splice(i, 0, { k: 'intro', w: sub });
@@ -413,44 +452,53 @@
     show();
   }
 
-  // --- Last step: type every word learned today, until each one is right -----------
+  // --- The test: type every new word from its meaning, until each one is known -------
   function test() {
-    const m = byId();
-    const list = shuffle(untested(S.cards, dayKey()).filter((id) => m.has(id)).map((id) => m.get(id)));
-    if (!list.length) return plan().find((p) => p.id === 'new').done ? finish('Không còn từ nào để kiểm tra', 'Mọi từ mới hôm nay bạn đều đã thuộc.') : finish('Chưa có từ để kiểm tra', 'Học vài từ mới trước, rồi quay lại đây.');
-    const queue = list.slice();
+    const list = shuffle(toTest());
+    const wordsLeft = () => plan().find((p) => p.id === 'new');
+    if (!list.length) return wordsLeft().done ? finish('Không còn từ nào để kiểm tra', 'Mọi từ mới hôm nay bạn đều đã thuộc.') : finish('Chưa có từ để kiểm tra', 'Học vài từ mới trước, rồi quay lại đây.');
+    const queue = list.map((w) => ({ w }));
+    const passed = [];
     const missed = new Set();
     let i = 0;
+    // Ask again after at least three other words, so the answer just shown is not simply copied.
+    const again = (w) => {
+      const gap = 3 - (queue.length - 1 - i);
+      const fill = gap > 0 ? shuffle(passed.filter((x) => x !== w)).slice(0, gap) : [];
+      queue.push(...fill.map((x) => ({ w: x, extra: true })), { w });
+    };
     const show = () => {
       if (i >= queue.length) {
-        const more = plan().find((p) => p.id === 'new');
-        return finish(`Đã thuộc ${list.length} từ`, `${missed.size ? `Đúng ngay lần đầu ${list.length - missed.size} từ. Hay nhầm: <b lang="en">${[...missed].slice(0, 12).map((w) => esc(w.w)).join(', ')}</b>.` : 'Đúng hết ngay lần đầu.'}${more.done ? '' : ` Hôm nay còn ${more.note.replace(/^.*còn /, '')} chưa học.`}`);
+        const more = wordsLeft();
+        return finish(`Đã thuộc ${list.length} từ`, `${missed.size ? `Đúng ngay lần đầu ${list.length - missed.size} từ. Hay nhầm: <b lang="en">${[...missed].slice(0, 12).map((w) => esc(w.w)).join(', ')}</b>.` : 'Đúng hết ngay lần đầu.'}${more.done ? '' : ` Hôm nay còn ${more.n} từ chưa học.`}`);
       }
-      const w = queue[i];
-      typeWord(w, i, queue.length, (ok) => {
-        const pass = () => {
-          S.cards[w.id].p = 1;
-          record((L) => bump(L, 'p'));
-        };
-        const go = () => {
-          i++;
-          show();
-        };
-        if (ok) {
-          pass();
-          return next('Tiếp tục', go);
+      const { w, extra } = queue[i];
+      typeWord(w, passed.length, list.length, (ok) => {
+        const c = S.cards[w.id];
+        if (!extra) {
+          // c.m survives a reload: a missed word needs two right answers wherever you pick up again.
+          if (!ok) {
+            c.m = 2;
+            missed.add(w);
+            again(w);
+          } else if (c.m > 1) {
+            delete c.m;
+            again(w);
+          } else {
+            c.p = 1;
+            passed.push(w);
+          }
+          if (c.p) record((L) => bump(L, 'p'));
+          else {
+            save();
+            $('.say').insertAdjacentHTML('beforeend', `<br>${ok ? 'Từ này vừa sai, nên cần gõ đúng thêm một lần nữa.' : 'Từ này phải gõ đúng hai lần nữa mới được tính.'}`);
+          }
         }
         next('Tiếp tục', () => {
-          missed.add(w);
-          queue.push(w);
-          go();
+          i++;
+          show();
         });
-        $('.foot').insertAdjacentHTML('beforeend', '<button class="btn line" id="typo">Tôi gõ nhầm</button>');
-        $('#typo').onclick = () => {
-          pass();
-          go();
-        };
-      });
+      }, '', false);
     };
     show();
   }
@@ -705,6 +753,17 @@
     return `${d.getDate()}/${d.getMonth() + 1}`;
   };
 
+  // A past day that strict mode counted and that never got its stamp.
+  const failed = (k) => S.set.strict && k >= S.set.since && k < dayKey() && !S.log[k]?.core;
+  function tick() {
+    const el = $('#clock');
+    if (!el) return;
+    const now = new Date();
+    const left = 1440 - now.getHours() * 60 - now.getMinutes();
+    el.textContent = `Còn ${left >= 60 ? `${Math.floor(left / 60)} giờ ` : ''}${left % 60} phút là hết ngày.`;
+  }
+  setInterval(tick, 20000);
+
   function today() {
     const t = dayKey();
     const d = toDate(t);
@@ -715,15 +774,24 @@
     const st = streak(S.log, t);
     const core = S.log[t]?.core;
     const monday = addDays(t, -((d.getDay() + 6) % 7));
-    const started = Object.keys(S.cards).length > 0;
     const tomorrow = Object.values(S.cards).filter((c) => c.d <= addDays(t, 1)).length;
+    const q = quota();
+    const shut = locked(p);
+    const by = Object.fromEntries(p.map((x) => [x.id, x]));
+    const toKnow = by.new.done && by.test.done ? 0 : q.wait + by.new.n;
+    const title = !todo.length ? 'Xong hết cho hôm nay' : !shut ? `Còn ${todo.length} phần, khoảng ${min} phút` : toKnow ? `Còn ${toKnow} từ phải thuộc hôm nay` : 'Còn từ cũ phải ôn';
     const lead = !todo.length
       ? `Hẹn bạn ngày mai${tomorrow ? `, có ${tomorrow} từ cần ôn` : ''}.`
-      : core
-        ? 'Ngày hôm nay đã được đóng dấu. Các phần còn lại giúp bạn nghe, đọc và nói tốt hơn.'
-        : started
-          ? 'Ôn xong, học đủ từ mới và qua bài kiểm tra là hôm nay được đóng dấu.'
-          : `Mỗi ngày ${S.set.goal} từ mới. Ôn xong, học đủ và qua bài kiểm tra cuối ngày là ngày đó được đóng dấu.`;
+      : shut
+        ? `${q.owed ? `Bạn đang nợ ${q.owed} từ của những ngày trước, nên hôm nay là ${q.target} từ. ` : ''}Các phần khác khóa đến khi bạn gõ đúng hết. <span id="clock"></span>`
+        : core
+          ? 'Ngày hôm nay đã được đóng dấu. Các phần còn lại giúp bạn nghe, đọc và nói tốt hơn.'
+          : 'Ôn xong, học đủ từ mới và qua bài kiểm tra là hôm nay được đóng dấu.';
+    const step = (x) => {
+      const off = shut && !CORE.includes(x.id);
+      const inner = `<span class="box">${x.done ? icon('check') : off ? icon('lock') : ''}</span><span><strong>${x.name}</strong><span class="note">${off && !x.done ? 'Mở khi thuộc đủ từ' : esc(x.note)}</span></span><span class="min">${x.done ? 'Xong' : off ? '' : `${x.min} phút`}</span>`;
+      return `<li class="${x.done ? 'done' : ''}">${off ? `<div class="shut">${inner}</div>` : `<a href="#do/${x.id}">${inner}</a>`}</li>`;
+    };
     app.innerHTML = `<div class="today">
       <div class="bloc"><div class="tin"></div><div class="stub"></div>
         <div class="sheet${d.getDay() === 0 ? ' sunday' : ''}"><p class="mon">Tháng ${d.getMonth() + 1}, ${d.getFullYear()}</p><p class="num">${d.getDate()}</p><p class="dow">${DOW[d.getDay()]}</p>
@@ -732,13 +800,14 @@
         <ul class="week" aria-label="Tuần này">${[0, 1, 2, 3, 4, 5, 6].map((n) => {
           const k = addDays(monday, n);
           const on = S.log[k]?.core;
-          return `<li class="${on ? 'on' : ''}${k === t ? ' now' : ''}">${SHORT[(n + 1) % 7]}<b>${toDate(k).getDate()}</b>${on ? '<span hidden>đã học</span>' : ''}</li>`;
+          return `<li class="${on ? 'on' : failed(k) ? 'miss' : ''}${k === t ? ' now' : ''}">${SHORT[(n + 1) % 7]}<b>${toDate(k).getDate()}</b></li>`;
         }).join('')}</ul></div>
-      <div class="plan"><h1>${todo.length ? `Còn ${todo.length} phần, khoảng ${min} phút` : 'Xong hết cho hôm nay'}</h1>
+      <div class="plan"><h1>${title}</h1>
         <p class="lead">${st.now > 1 ? `Bạn đã học ${st.now} ngày liên tiếp. ` : ''}${lead}</p>
-        <ol class="steps">${p.map((x) => `<li class="${x.done ? 'done' : ''}"><a href="#do/${x.id}"><span class="box">${x.done ? icon('check') : ''}</span><span><strong>${x.name}</strong><span class="note">${esc(x.note)}</span></span><span class="min">${x.done ? 'Xong' : `${x.min} phút`}</span></a></li>`).join('')}</ol>
+        <ol class="steps">${p.map(step).join('')}</ol>
         ${todo.length ? `<a class="btn" href="#do/${todo[0].id}">${S.log[t] ? 'Học tiếp' : 'Bắt đầu'}: ${todo[0].name}</a>` : '<a class="btn" href="#lessons">Làm thêm một bài</a>'}</div></div>`;
     stamped = false;
+    tick();
   }
 
   const view = { q: '', topic: '', st: '', n: 60 };
@@ -808,6 +877,9 @@
         return form.elements.w.focus();
       }
       if (!confirm(act === 'del' ? `Xóa từ "${w.w}"?` : `Xóa tiến độ của từ "${w.w}" và học lại từ đầu?`)) return;
+      // Relearning a word passed today must not count it twice.
+      const L = S.log[dayKey()];
+      if (L?.p && S.cards[id]?.p && S.cards[id].a === dayKey()) L.p--;
       delete S.cards[id];
       if (act === 'del') S.own = S.own.filter((x) => x.id !== id);
       save();
@@ -821,7 +893,7 @@
       const d = S.done[`${kind}:${x.id}`];
       return `<li><a href="#${route}/${x.id}"><span style="all:unset">${esc(x.title || x.q)}${sub ? `<small>${esc(x[sub])}</small>` : ''}</span><span class="${d?.of && d.s / d.of < 0.6 ? 'low' : ''}">${d ? (d.of ? `${d.s}/${d.of}` : 'Đã luyện') : ''}</span></a></li>`;
     }).join('');
-    app.innerHTML = `<div class="page"><h1>Bài học</h1><div class="cols">
+    app.innerHTML = `<div class="page"><h1>Bài học</h1>${locked() ? '<p class="warn">Các bài này đang khóa. Thuộc đủ từ hôm nay thì mở.</p>' : ''}<div class="cols">
       <section><h2>Ngữ pháp</h2><ul class="links">${row('g', 'grammar', GRAMMAR)}</ul></section>
       <section><h2>Đọc hiểu</h2><ul class="links">${row('r', 'reading', READING, 'kind')}</ul></section>
       <section><h2>Câu hỏi phỏng vấn</h2><ul class="links">${row('i', 'interview', INTERVIEW, 'vi')}</ul></section></div></div>`;
@@ -845,7 +917,7 @@
     const cells = [...Array(len)].map((_, i) => {
       const k = dayKey(new Date(first.getFullYear(), first.getMonth(), i + 1));
       const on = S.log[k]?.core;
-      return `<i class="${on ? 'on' : ''}${k === t ? ' now' : ''}${k > t ? ' later' : ''}"${on ? ` aria-label="${i + 1}, đã học"` : ''}>${i + 1}</i>`;
+      return `<i class="${on ? 'on' : failed(k) ? 'miss' : ''}${k === t ? ' now' : ''}${k > t ? ' later' : ''}"${on || failed(k) ? ` aria-label="${i + 1}, ${on ? 'đã học đủ' : 'chưa đủ từ'}"` : ''}>${i + 1}</i>`;
     });
     app.innerHTML = `<div class="page"><h1>Tiến độ</h1>
       <dl class="stats"><div><dt>ngày liên tiếp</dt><dd>${st.now}</dd></div><div><dt>chuỗi dài nhất</dt><dd>${st.best}</dd></div><div><dt>từ đang học và đã thuộc</dt><dd>${cards.length}</dd></div><div><dt>nhớ đúng khi ôn, 7 ngày qua</dt><dd>${all ? `${Math.round((ok / all) * 100)}%` : '–'}</dd></div></dl>
@@ -868,7 +940,13 @@
     const opt = (v, label, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(label)}</option>`;
     app.innerHTML = `<div class="page"><h1>Cài đặt</h1><div class="two">
       <section class="set"><h2>Học mỗi ngày</h2>
-        <label class="lab">Số từ mới mỗi ngày<select class="field" id="goal">${[...new Set([5, 10, 20, 30, 40, 50, S.set.goal])].sort((a, b) => a - b).map((n) => opt(n, `${n} từ`, n === S.set.goal)).join('')}</select></label>
+        <label class="lab">Số từ mới mỗi ngày<select class="field" id="goal">${[...new Set((strict() ? [50, 60, 80, 100, S.set.goal] : [5, 10, 20, 30, 40, 50, S.set.goal]))].sort((a, b) => a - b).map((n) => opt(n, `${n} từ`, n === S.set.goal)).join('')}</select></label>
+        <div class="set"><p><b>Chế độ bắt buộc ${strict() ? 'đang bật' : 'đang tắt'}.</b> ${strict()
+          ? S.set.off
+            ? `Sẽ tắt từ ngày ${dm(S.set.off)}. Hôm nay vẫn phải thuộc đủ từ.`
+            : 'Phải thuộc ít nhất 50 từ mỗi ngày, thiếu bao nhiêu hôm sau trả bấy nhiêu. Nếu tắt, ngày mai mới có hiệu lực.'
+          : 'Bật lên thì mỗi ngày phải thuộc ít nhất 50 từ, các phần khác khóa đến khi đủ.'}</p>
+          <div class="inline"><button class="btn line" id="strict">${!strict() ? 'Bật chế độ bắt buộc' : S.set.off ? 'Giữ chế độ bắt buộc' : 'Tắt từ ngày mai'}</button></div></div>
         <div><b>Chủ đề lấy từ mới</b>${TOPICS.map((t) => `<label class="check"><input type="checkbox" id="t-${t.id}" data-topic="${t.id}"${S.set.topics.includes(t.id) ? ' checked' : ''}> ${t.name}</label>`).join('')}</div></section>
       <section class="set"><h2>Giọng đọc</h2>${voiceNote()}
         <label class="lab">Giọng<select class="field" id="voice"${vs.length ? '' : ' disabled'}>${vs.map((v) => opt(v.voiceURI, `${v.name.replace(/^Microsoft /, '')} (${v.lang})`, v === now || v.voiceURI === now?.voiceURI)).join('')}</select></label>
@@ -883,7 +961,18 @@
       S.set[k] = f(e.target);
       save();
     };
+    $('#strict').onclick = () => {
+      if (!strict()) Object.assign(S.set, { strict: true, off: '', since: dayKey(), mark: dayKey(), owed: 0, goal: Math.max(MUST, S.set.goal) });
+      else S.set.off = S.set.off ? '' : addDays(dayKey(), 1);
+      save();
+      settings();
+    };
     $('#goal').onchange = put('goal', (x) => {
+      // Past days keep the goal they had: carry today's debt over and count on from here.
+      if (strict()) {
+        S.set.owed = quota().owed;
+        S.set.mark = dayKey();
+      }
       S.set.picked = true;
       return Number(x.value);
     });
@@ -921,6 +1010,13 @@
     };
   }
 
+  function lockScreen() {
+    const p = plan();
+    const by = Object.fromEntries(p.map((x) => [x.id, x]));
+    const n = quota().wait + by.new.n;
+    finish('Phần này đang khóa', n ? `Bạn còn ${n} từ phải thuộc hôm nay. Gõ đúng hết thì phần này mở.` : 'Bạn còn từ cũ chưa ôn. Ôn xong thì phần này mở.');
+  }
+
   // --- Routing --------------------------------------------------------------------------------------
   const PAGES = { today, words, lessons, progress, settings };
   const STEPS = {
@@ -949,7 +1045,9 @@
     document.body.classList.toggle('studying', !!study);
     const name = PAGES[page] ? page : 'today';
     $$('.nav a').forEach((a) => (a.hash === `#${name}` ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
-    if (study) study();
+    const extra = page === 'do' ? !CORE.includes(id) : true;
+    if (study && extra && locked()) lockScreen();
+    else if (study) study();
     else {
       app.focus({ preventScroll: true });
       PAGES[name]();
@@ -990,5 +1088,6 @@
   // Voices arrive late in Chrome; the settings page needs the list.
   synth?.addEventListener?.('voiceschanged', () => (location.hash === '#settings' ? settings() : checkVoices()));
 
+  save(); // strict mode counts from the first visit, even if nothing gets done that day
   render();
 }
